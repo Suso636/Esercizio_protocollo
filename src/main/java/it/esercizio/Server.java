@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 
 public class Server {
     private static final int PORTA = 3000;
+    private static final String[] ESTENSIONI = {"txt", "md", "csv"};
 
     public static void main(String[] args) {
         try (ServerSocket server = new ServerSocket(PORTA)) {
@@ -68,12 +69,24 @@ public class Server {
         }
 
         File cartella = new File("documenti");
-        File file = new File(cartella, parti[1]);
+        File file = null;
+        String estensioneTrovata = null;
 
-        // Messaggio utile per controllare dove il server cerca il file.
-        System.out.println("Cerco il file qui: " + file.getAbsolutePath());
+        // Cerca il file provando le estensioni nell'ordine indicato.
+        for (String estensione : ESTENSIONI) {
+            File candidato = new File(cartella, parti[1] + "." + estensione);
 
-        if (!file.isFile()) {
+            // Messaggio utile per controllare dove il server cerca il file.
+            System.out.println("Cerco il file qui: " + candidato.getAbsolutePath());
+
+            if (candidato.isFile()) {
+                file = candidato;
+                estensioneTrovata = estensione;
+                break;
+            }
+        }
+
+        if (file == null) {
             inviaErrore(out, "ERR NOTFOUND");
             return;
         }
@@ -93,7 +106,8 @@ public class Server {
 
         try (BufferedReader lettore = lettoreFile) {
             out.println("OK FILE");
-            out.println(); // Separa lo stato dal contenuto.
+            out.println("TYPE " + estensioneTrovata);
+            out.println(); // Separa le intestazioni dal contenuto.
 
             String riga;
             while ((riga = lettore.readLine()) != null) {
@@ -106,11 +120,10 @@ public class Server {
     }
 
     private static boolean nomeValido(String nome) {
-        return nome.endsWith(".txt")
+        return !nome.contains(".")
                 && !nome.contains(" ")
                 && !nome.contains("/")
-                && !nome.contains("\\")
-                && !nome.contains("..");
+                && !nome.contains("\\");
     }
 
     private static void inviaErrore(PrintWriter out, String stato) {

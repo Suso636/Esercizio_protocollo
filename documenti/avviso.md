@@ -1,0 +1,1 @@
+# Durante la guida non bisogna usare sostante che possono diminuire il tuo qi
