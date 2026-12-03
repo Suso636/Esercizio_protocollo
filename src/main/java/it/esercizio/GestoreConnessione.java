@@ -37,19 +37,22 @@ public class GestoreConnessione {
         String pulita = richiesta.trim();
 
         if (pulita.isEmpty()) {
-            inviaErrore(out, "ERR SYNTAX");
+            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
+                    "Richiesta non valida.");
             return;
         }
 
         String[] parti = pulita.split("\\s+");
 
         if (!parti[0].equals("LEGGI")) {
-            inviaErrore(out, "ERR UNKNOWNCMD");
+            inviaRisposta(out, "501 Not Implemented", "text/plain; charset=utf-8",
+                    "Comando non supportato.");
             return;
         }
 
         if (parti.length != 2 || !nomeValido(parti[1])) {
-            inviaErrore(out, "ERR SYNTAX");
+            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
+                    "Richiesta non valida.");
             return;
         }
 
@@ -72,29 +75,23 @@ public class GestoreConnessione {
         }
 
         if (file == null) {
-            inviaErrore(out, "ERR NOTFOUND");
+            inviaRisposta(out, "404 Not Found", "text/plain; charset=utf-8",
+                    "Il file \"" + parti[1] + "\" non esiste.");
             return;
         }
-
-        byte[] dati;
-        String contenuto;
 
         try {
-            dati = Files.readAllBytes(file.toPath());
-            contenuto = new String(dati, StandardCharsets.UTF_8);
+            byte[] dati = Files.readAllBytes(file.toPath());
+            String contenuto = new String(dati, StandardCharsets.UTF_8);
+
+            inviaRisposta(out, "200 OK", tipoMime, contenuto);
         } catch (IOException e) {
-            inviaErrore(out, "ERR READ");
             System.err.println("Impossibile leggere il file: " + e.getMessage());
-            return;
+
+            inviaRisposta(out, "500 Internal Server Error",
+                    "text/plain; charset=utf-8",
+                    "Errore durante la lettura del file.");
         }
-
-        out.println("OK FILE");
-        out.println("Content-Type: " + tipoMime);
-        out.println("Content-Length: " + dati.length);
-        out.println(); // Separa le intestazioni dal contenuto.
-
-        out.print(contenuto);
-        out.flush(); // print() non svuota il buffer da solo.
     }
 
     private static boolean nomeValido(String nome) {
@@ -104,8 +101,17 @@ public class GestoreConnessione {
                 && !nome.contains("\\");
     }
 
-    private static void inviaErrore(PrintWriter out, String stato) {
+    private static void inviaRisposta(
+            PrintWriter out, String stato, String tipoMime, String contenuto) {
+
+        byte[] dati = contenuto.getBytes(StandardCharsets.UTF_8);
+
         out.println(stato);
-        out.println(); // Anche gli errori hanno una riga vuota dopo lo stato.
+        out.println("Content-Type: " + tipoMime);
+        out.println("Content-Length: " + dati.length);
+        out.println(); // Separa le intestazioni dal contenuto.
+
+        out.print(contenuto);
+        out.flush(); // print() non svuota il buffer da solo.
     }
 }
