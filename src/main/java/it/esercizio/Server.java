@@ -13,7 +13,12 @@ import java.nio.charset.StandardCharsets;
 
 public class Server {
     private static final int PORTA = 3000;
-    private static final String[] ESTENSIONI = {"txt", "md", "csv"};
+
+    private static final String[][] TIPI = { // array di arrsy di stringhe, dove ogni riga condivide due valori
+            {"txt", "text/plain; charset=utf-8"},
+            {"md", "text/markdown; charset=utf-8"},
+            {"csv", "text/csv; charset=utf-8"}
+    };
 
     public static void main(String[] args) {
         try (ServerSocket server = new ServerSocket(PORTA)) {
@@ -70,18 +75,18 @@ public class Server {
 
         File cartella = new File("documenti");
         File file = null;
-        String estensioneTrovata = null;
+        String tipoContenuto = null;
 
         // Cerca il file provando le estensioni nell'ordine indicato.
-        for (String estensione : ESTENSIONI) {
-            File candidato = new File(cartella, parti[1] + "." + estensione);
+        for (String[] tipo : TIPI) {
+            File candidato = new File(cartella, parti[1] + "." + tipo[0]);
 
             // Messaggio utile per controllare dove il server cerca il file.
             System.out.println("Cerco il file qui: " + candidato.getAbsolutePath());
 
             if (candidato.isFile()) {
                 file = candidato;
-                estensioneTrovata = estensione;
+                tipoContenuto = tipo[1];
                 break;
             }
         }
@@ -106,7 +111,7 @@ public class Server {
 
         try (BufferedReader lettore = lettoreFile) {
             out.println("OK FILE");
-            out.println("TYPE " + estensioneTrovata);
+            out.println("Content-Type: " + tipoContenuto);
             out.println(); // Separa le intestazioni dal contenuto.
 
             String riga;
