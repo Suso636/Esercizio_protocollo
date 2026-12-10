@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 public class GestoreConnessione {
+    private static final String VERSIONE = "ARCH/1.0";
+
     private static final String[][] TIPI = {
             {"txt", "text/plain; charset=utf-8"},
             {"md", "text/markdown; charset=utf-8"},
@@ -27,7 +29,6 @@ public class GestoreConnessione {
 
         String richiesta = in.readLine();
 
-        // Il client può collegarsi e chiudere senza inviare una richiesta.
         if (richiesta == null) {
             return;
         }
@@ -35,22 +36,47 @@ public class GestoreConnessione {
         System.out.println("Richiesta ricevuta: " + richiesta);
 
         String pulita = richiesta.trim();
+        String[] parti = pulita.isEmpty() ? new String[0] : pulita.split("\\s+");
 
-        if (pulita.isEmpty()) {
+        // 1. La richiesta deve avere esattamente tre parti.
+        if (parti.length != 3) {
             inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
                     "Richiesta non valida.");
             return;
         }
 
-        String[] parti = pulita.split("\\s+");
+        // 2. La risorsa deve iniziare con /.
+        if (!parti[1].startsWith("/")) {
+            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
+                    "Risorsa non valida.");
+            return;
+        }
 
+        // 3. La versione deve iniziare con ARCH/.
+        if (!parti[2].startsWith("ARCH/")) {
+            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
+                    "Versione del protocollo non valida.");
+            return;
+        }
+
+        // 4. La versione deve essere supportata.
+        if (!parti[2].equals(VERSIONE)) {
+            inviaRisposta(out, "505 Version Not Supported", "text/plain; charset=utf-8",
+                    "Versione del protocollo non supportata.");
+            return;
+        }
+
+        // 5. Il comando deve essere LEGGI.
         if (!parti[0].equals("LEGGI")) {
             inviaRisposta(out, "501 Not Implemented", "text/plain; charset=utf-8",
                     "Comando non supportato.");
             return;
         }
 
-        if (parti.length != 2 || !nomeValido(parti[1])) {
+        // Rimuove la / iniziale prima di controllare il nome.
+        String nome = parti[1].substring(1);
+
+        if (!nomeValido(nome)) {
             inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
                     "Richiesta non valida.");
             return;
@@ -60,11 +86,9 @@ public class GestoreConnessione {
         File file = null;
         String tipoMime = null;
 
-        // Cerca il file provando le estensioni nell'ordine indicato.
         for (String[] tipo : TIPI) {
-            File candidato = new File(cartella, parti[1] + "." + tipo[0]);
+            File candidato = new File(cartella, nome + "." + tipo[0]);
 
-            // Messaggio utile per controllare dove il server cerca il file.
             System.out.println("Cerco il file qui: " + candidato.getAbsolutePath());
 
             if (candidato.isFile()) {
@@ -76,7 +100,7 @@ public class GestoreConnessione {
 
         if (file == null) {
             inviaRisposta(out, "404 Not Found", "text/plain; charset=utf-8",
-                    "Il file \"" + parti[1] + "\" non esiste.");
+                    "Il file \"" + nome + "\" non esiste.");
             return;
         }
 
@@ -95,7 +119,8 @@ public class GestoreConnessione {
     }
 
     private static boolean nomeValido(String nome) {
-        return !nome.contains(".")
+        return !nome.isEmpty()
+                && !nome.contains(".")
                 && !nome.contains(" ")
                 && !nome.contains("/")
                 && !nome.contains("\\");
@@ -106,12 +131,12 @@ public class GestoreConnessione {
 
         byte[] dati = contenuto.getBytes(StandardCharsets.UTF_8);
 
-        out.println(stato);
+        out.println(VERSIONE + " " + stato);
         out.println("Content-Type: " + tipoMime);
         out.println("Content-Length: " + dati.length);
-        out.println(); // Separa le intestazioni dal contenuto.
+        out.println();
 
         out.print(contenuto);
-        out.flush(); // print() non svuota il buffer da solo.
+        out.flush();
     }
 }
