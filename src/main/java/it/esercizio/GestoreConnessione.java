@@ -1,7 +1,6 @@
 package it.esercizio;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -9,14 +8,9 @@ import java.io.PrintWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
+import java.io.File;
 
 public class GestoreConnessione {
-    private static final String VERSIONE = "ARCH/1.0";
-
-    // Estensioni nell'ordine predefinito e relativo tipo MIME.
     private static final String[][] TIPI = {
             {"txt", "text/plain"},
             {"md", "text/markdown"},
@@ -27,81 +21,84 @@ public class GestoreConnessione {
         BufferedReader in = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
         PrintWriter out = new PrintWriter(
-                new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8),
-                true);
+                new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
 
         String richiesta = in.readLine();
         if (richiesta == null) return;
 
         System.out.println(richiesta);
 
-        Map<String, String> intestazioni = new HashMap<>();
+        String accept = null;
         boolean intestazioneErrata = false;
         String riga;
 
         // Legge le intestazioni fino alla riga vuota.
-        while ((riga = in.readLine()) != null) {
+        while ((riga = in.readLine()) != null && !riga.isEmpty()) {
             System.out.println(riga);
-            if (riga.isEmpty()) break;
 
             int duePunti = riga.indexOf(':');
-            if (duePunti < 0) {
+            if (duePunti == -1) {
                 intestazioneErrata = true;
-            } else {
-                String nome = riga.substring(0, duePunti).trim()
-                        .toLowerCase(Locale.ROOT);
-                String valore = riga.substring(duePunti + 1).trim();
-                intestazioni.put(nome, valore);
+                continue;
             }
+
+            String nome = riga.substring(0, duePunti).trim();
+            String valore = riga.substring(duePunti + 1).trim();
+
+            if (nome.equalsIgnoreCase("Accept")) {
+                accept = valore;
+            } else if (nome.equalsIgnoreCase("User-Agent")) {
+                System.out.println("User-Agent: " + valore);
+            }
+            // Le altre intestazioni vengono ignorate.
         }
 
-        // Connessione chiusa prima della riga vuota: non risponde.
+        // Se la connessione termina prima della riga vuota, non risponde.
         if (riga == null) return;
 
-        String userAgent = intestazioni.get("user-agent");
-        if (userAgent != null) System.out.println("User-Agent: " + userAgent);
-
         if (intestazioneErrata) {
-            rispondi(out, "400 Bad Request", "Intestazione non valida.");
+            rispondi(out, "400 Bad Request", "text/plain; charset=utf-8",
+                    "Intestazione non valida.");
             return;
         }
 
         String[] parti = richiesta.trim().split("\\s+");
-        if (parti.length != 3
-                || !parti[1].startsWith("/")
-                || !parti[2].startsWith("ARCH/")) {
-            rispondi(out, "400 Bad Request", "Richiesta non valida.");
+
+        if (parti.length != 3 || !parti[1].startsWith("/")) {
+            rispondi(out, "400 Bad Request", "text/plain; charset=utf-8",
+                    "Richiesta non valida.");
             return;
         }
 
-        if (!parti[2].equals(VERSIONE)) {
-            rispondi(out, "505 Version Not Supported",
-                    "Versione non supportata.");
+        if (!parti[2].equals("HTTP/1.0") && !parti[2].equals("HTTP/1.1")) {
+            rispondi(out, "505 HTTP Version Not Supported",
+                    "text/plain; charset=utf-8", "Versione non supportata.");
             return;
         }
 
-        if (!parti[0].equals("LEGGI")) {
-            rispondi(out, "501 Not Implemented", "Comando non supportato.");
+        if (!parti[0].equals("GET")) {
+            rispondi(out, "501 Not Implemented", "text/plain; charset=utf-8",
+                    "Comando non supportato.");
             return;
         }
 
         String nome = parti[1].substring(1);
+
         if (nome.isEmpty() || nome.contains(".") || nome.contains("/")
                 || nome.contains("\\") || nome.contains(" ")) {
-            rispondi(out, "400 Bad Request", "Nome non valido.");
+            rispondi(out, "400 Bad Request", "text/plain; charset=utf-8",
+                    "Nome non valido.");
             return;
         }
 
         File cartella = new File("documenti");
-        String accept = intestazioni.get("accept");
-        boolean usaOrdinePredefinito = accept == null
-                || accept.toLowerCase(Locale.ROOT).contains("*/*");
+        boolean ordinePredefinito = accept == null || accept.contains("*/*");
 
         File file = null;
         String tipoScelto = null;
 
-        // Se Accept manca o include */*, usa l'ordine txt, md, csv.
-        if (usaOrdinePredefinito) {
+        if (ordinePredefinito) {
+            // Senza Accept o con */*: prova txt, md, csv.
             for (String[] tipo : TIPI) {
                 File candidato = new File(cartella, nome + "." + tipo[0]);
                 if (candidato.isFile()) {
@@ -111,13 +108,17 @@ public class GestoreConnessione {
                 }
             }
         } else {
-            // Altrimenti prova i tipi MIME nell'ordine richiesto.
+            // Prova i tipi MIME nell'ordine indicato da Accept.
             for (String richiesto : accept.split(",")) {
-                String mime = richiesto.split(";", 2)[0]
-                        .trim().toLowerCase(Locale.ROOT);
+                richiesto = richiesto.trim();
+
+                int puntoEVirgola = richiesto.indexOf(';');
+                if (puntoEVirgola != -1) {
+                    richiesto = richiesto.substring(0, puntoEVirgola).trim();
+                }
 
                 for (String[] tipo : TIPI) {
-                    if (mime.equals(tipo[1])) {
+                    if (richiesto.equalsIgnoreCase(tipo[1])) {
                         File candidato = new File(cartella, nome + "." + tipo[0]);
                         if (candidato.isFile()) {
                             file = candidato;
@@ -126,12 +127,14 @@ public class GestoreConnessione {
                         }
                     }
                 }
+
                 if (file != null) break;
             }
         }
 
         if (file == null) {
             boolean esiste = false;
+
             for (String[] tipo : TIPI) {
                 if (new File(cartella, nome + "." + tipo[0]).isFile()) {
                     esiste = true;
@@ -139,10 +142,12 @@ public class GestoreConnessione {
                 }
             }
 
-            if (esiste && !usaOrdinePredefinito) {
-                rispondi(out, "406 Not Acceptable", "Formato non accettato.");
+            if (esiste && !ordinePredefinito) {
+                rispondi(out, "406 Not Acceptable",
+                        "text/plain; charset=utf-8", "Formato non accettato.");
             } else {
-                rispondi(out, "404 Not Found", "File non trovato.");
+                rispondi(out, "404 Not Found",
+                        "text/plain; charset=utf-8", "File non trovato.");
             }
             return;
         }
@@ -151,25 +156,36 @@ public class GestoreConnessione {
             String contenuto = Files.readString(file.toPath(), StandardCharsets.UTF_8);
             byte[] dati = contenuto.getBytes(StandardCharsets.UTF_8);
 
-            out.println(VERSIONE + " 200 OK");
-            out.println("Content-Type: " + tipoScelto + "; charset=utf-8");
-            out.println("Content-Length: " + dati.length);
-            out.println();
+            riga(out, "HTTP/1.0 200 OK");
+            riga(out, "Content-Type: " + tipoScelto + "; charset=utf-8");
+            riga(out, "Content-Length: " + dati.length);
+            riga(out, "Connection: close");
+            riga(out, "");
             out.print(contenuto);
             out.flush();
+
             System.out.println("200");
         } catch (IOException e) {
-            rispondi(out, "500 Internal Server Error", "Errore di lettura.");
+            rispondi(out, "500 Internal Server Error",
+                    "text/plain; charset=utf-8", "Errore di lettura.");
         }
     }
 
-    private static void rispondi(PrintWriter out, String stato, String testo) {
+    // Invia una riga terminandola con CRLF.
+    private static void riga(PrintWriter out, String testo) {
+        out.print(testo + "\r\n");
+    }
+
+    private static void rispondi(
+            PrintWriter out, String stato, String tipo, String testo) {
+
         byte[] dati = testo.getBytes(StandardCharsets.UTF_8);
 
-        out.println(VERSIONE + " " + stato);
-        out.println("Content-Type: text/plain; charset=utf-8");
-        out.println("Content-Length: " + dati.length);
-        out.println();
+        riga(out, "HTTP/1.0 " + stato);
+        riga(out, "Content-Type: " + tipo);
+        riga(out, "Content-Length: " + dati.length);
+        riga(out, "Connection: close");
+        riga(out, "");
         out.print(testo);
         out.flush();
 
