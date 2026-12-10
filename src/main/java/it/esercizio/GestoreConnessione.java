@@ -16,253 +16,163 @@ import java.util.Map;
 public class GestoreConnessione {
     private static final String VERSIONE = "ARCH/1.0";
 
+    // Estensioni nell'ordine predefinito e relativo tipo MIME.
     private static final String[][] TIPI = {
-            {"txt", "text/plain; charset=utf-8"},
-            {"md", "text/markdown; charset=utf-8"},
-            {"csv", "text/csv; charset=utf-8"}
+            {"txt", "text/plain"},
+            {"md", "text/markdown"},
+            {"csv", "text/csv"}
     };
 
     public static void gestisci(Socket socket) throws IOException {
         BufferedReader in = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-
         PrintWriter out = new PrintWriter(
                 new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8),
                 true);
 
         String richiesta = in.readLine();
-
-        if (richiesta == null) {
-            return;
-        }
+        if (richiesta == null) return;
 
         System.out.println(richiesta);
 
         Map<String, String> intestazioni = new HashMap<>();
-        boolean intestazioneNonValida = false;
-        boolean rigaVuotaRicevuta = false;
+        boolean intestazioneErrata = false;
+        String riga;
 
         // Legge le intestazioni fino alla riga vuota.
-        while (true) {
-            String riga = in.readLine();
-
-            // La richiesta è incompleta: non inviare risposta.
-            if (riga == null) {
-                return;
-            }
-
+        while ((riga = in.readLine()) != null) {
             System.out.println(riga);
+            if (riga.isEmpty()) break;
 
-            if (riga.isEmpty()) {
-                rigaVuotaRicevuta = true;
-                break;
+            int duePunti = riga.indexOf(':');
+            if (duePunti < 0) {
+                intestazioneErrata = true;
+            } else {
+                String nome = riga.substring(0, duePunti).trim()
+                        .toLowerCase(Locale.ROOT);
+                String valore = riga.substring(duePunti + 1).trim();
+                intestazioni.put(nome, valore);
             }
-
-            int separatore = riga.indexOf(':');
-
-            if (separatore < 0) {
-                intestazioneNonValida = true;
-                continue;
-            }
-
-            String nome = riga.substring(0, separatore)
-                    .trim()
-                    .toLowerCase(Locale.ROOT);
-            String valore = riga.substring(separatore + 1).trim();
-
-            intestazioni.put(nome, valore);
         }
 
-        if (!rigaVuotaRicevuta) {
-            return;
-        }
-
-        if (intestazioneNonValida) {
-            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
-                    "Intestazione non valida.");
-            return;
-        }
+        // Connessione chiusa prima della riga vuota: non risponde.
+        if (riga == null) return;
 
         String userAgent = intestazioni.get("user-agent");
-        if (userAgent != null) {
-            System.out.println("User-Agent: " + userAgent);
-        }
+        if (userAgent != null) System.out.println("User-Agent: " + userAgent);
 
-        String[] parti = richiesta.trim().isEmpty()
-                ? new String[0]
-                : richiesta.trim().split("\\s+");
-
-        if (parti.length != 3) {
-            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
-                    "Richiesta non valida.");
+        if (intestazioneErrata) {
+            rispondi(out, "400 Bad Request", "Intestazione non valida.");
             return;
         }
 
-        if (!parti[1].startsWith("/")) {
-            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
-                    "Risorsa non valida.");
-            return;
-        }
-
-        if (!parti[2].startsWith("ARCH/")) {
-            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
-                    "Versione del protocollo non valida.");
+        String[] parti = richiesta.trim().split("\\s+");
+        if (parti.length != 3
+                || !parti[1].startsWith("/")
+                || !parti[2].startsWith("ARCH/")) {
+            rispondi(out, "400 Bad Request", "Richiesta non valida.");
             return;
         }
 
         if (!parti[2].equals(VERSIONE)) {
-            inviaRisposta(out, "505 Version Not Supported", "text/plain; charset=utf-8",
-                    "Versione del protocollo non supportata.");
+            rispondi(out, "505 Version Not Supported",
+                    "Versione non supportata.");
             return;
         }
 
         if (!parti[0].equals("LEGGI")) {
-            inviaRisposta(out, "501 Not Implemented", "text/plain; charset=utf-8",
-                    "Comando non supportato.");
+            rispondi(out, "501 Not Implemented", "Comando non supportato.");
             return;
         }
 
         String nome = parti[1].substring(1);
-
-        if (!nomeValido(nome)) {
-            inviaRisposta(out, "400 Bad Request", "text/plain; charset=utf-8",
-                    "Richiesta non valida.");
+        if (nome.isEmpty() || nome.contains(".") || nome.contains("/")
+                || nome.contains("\\") || nome.contains(" ")) {
+            rispondi(out, "400 Bad Request", "Nome non valido.");
             return;
         }
 
         File cartella = new File("documenti");
         String accept = intestazioni.get("accept");
+        boolean usaOrdinePredefinito = accept == null
+                || accept.toLowerCase(Locale.ROOT).contains("*/*");
 
         File file = null;
-        String tipoMime = null;
+        String tipoScelto = null;
 
-        // Senza Accept, oppure con */*, mantiene l'ordine predefinito.
-        if (accept == null || contieneWildcard(accept)) {
+        // Se Accept manca o include */*, usa l'ordine txt, md, csv.
+        if (usaOrdinePredefinito) {
             for (String[] tipo : TIPI) {
                 File candidato = new File(cartella, nome + "." + tipo[0]);
-
-                System.out.println("Cerco il file qui: "
-                        + candidato.getAbsolutePath());
-
                 if (candidato.isFile()) {
                     file = candidato;
-                    tipoMime = tipo[1];
+                    tipoScelto = tipo[1];
                     break;
                 }
             }
         } else {
-            // Prova i tipi richiesti nell'ordine indicato in Accept.
-            String[] tipiAccettati = accept.split(",");
-
-            for (String tipoAccettato : tipiAccettati) {
-                String mime = tipoAccettato.split(";", 2)[0]
-                        .trim()
-                        .toLowerCase(Locale.ROOT);
+            // Altrimenti prova i tipi MIME nell'ordine richiesto.
+            for (String richiesto : accept.split(",")) {
+                String mime = richiesto.split(";", 2)[0]
+                        .trim().toLowerCase(Locale.ROOT);
 
                 for (String[] tipo : TIPI) {
-                    String mimeSupportato = tipo[1].split(";", 2)[0]
-                            .trim()
-                            .toLowerCase(Locale.ROOT);
-
-                    if (mime.equals(mimeSupportato)) {
+                    if (mime.equals(tipo[1])) {
                         File candidato = new File(cartella, nome + "." + tipo[0]);
-
-                        System.out.println("Cerco il file qui: "
-                                + candidato.getAbsolutePath());
-
                         if (candidato.isFile()) {
                             file = candidato;
-                            tipoMime = tipo[1];
+                            tipoScelto = tipo[1];
                             break;
                         }
                     }
                 }
-
-                if (file != null) {
-                    break;
-                }
-            }
-
-            // Se non è stato trovato un tipo accettato, controlla se esiste
-            // comunque una versione del file con un'altra estensione.
-            if (file == null && esisteQualcheVersione(cartella, nome)) {
-                inviaRisposta(out, "406 Not Acceptable",
-                        "text/plain; charset=utf-8",
-                        "Nessun formato disponibile è accettato.");
-                return;
+                if (file != null) break;
             }
         }
 
         if (file == null) {
-            inviaRisposta(out, "404 Not Found", "text/plain; charset=utf-8",
-                    "Il file \"" + nome + "\" non esiste.");
+            boolean esiste = false;
+            for (String[] tipo : TIPI) {
+                if (new File(cartella, nome + "." + tipo[0]).isFile()) {
+                    esiste = true;
+                    break;
+                }
+            }
+
+            if (esiste && !usaOrdinePredefinito) {
+                rispondi(out, "406 Not Acceptable", "Formato non accettato.");
+            } else {
+                rispondi(out, "404 Not Found", "File non trovato.");
+            }
             return;
         }
 
         try {
-            byte[] dati = Files.readAllBytes(file.toPath());
-            String contenuto = new String(dati, StandardCharsets.UTF_8);
+            String contenuto = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+            byte[] dati = contenuto.getBytes(StandardCharsets.UTF_8);
 
-            inviaRisposta(out, "200 OK", tipoMime, contenuto);
+            out.println(VERSIONE + " 200 OK");
+            out.println("Content-Type: " + tipoScelto + "; charset=utf-8");
+            out.println("Content-Length: " + dati.length);
+            out.println();
+            out.print(contenuto);
+            out.flush();
+            System.out.println("200");
         } catch (IOException e) {
-            System.err.println("Impossibile leggere il file: " + e.getMessage());
-
-            inviaRisposta(out, "500 Internal Server Error",
-                    "text/plain; charset=utf-8",
-                    "Errore durante la lettura del file.");
+            rispondi(out, "500 Internal Server Error", "Errore di lettura.");
         }
     }
 
-    private static boolean nomeValido(String nome) {
-        return !nome.isEmpty()
-                && !nome.contains(".")
-                && !nome.contains(" ")
-                && !nome.contains("/")
-                && !nome.contains("\\");
-    }
-
-    private static boolean contieneWildcard(String accept) {
-        for (String tipo : accept.split(",")) {
-            String mime = tipo.split(";", 2)[0]
-                    .trim()
-                    .toLowerCase(Locale.ROOT);
-
-            if (mime.equals("*/*")) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static boolean esisteQualcheVersione(File cartella, String nome) {
-        for (String[] tipo : TIPI) {
-            File candidato = new File(cartella, nome + "." + tipo[0]);
-
-            System.out.println("Cerco il file qui: "
-                    + candidato.getAbsolutePath());
-
-            if (candidato.isFile()) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static void inviaRisposta(
-            PrintWriter out, String stato, String tipoMime, String contenuto) {
-
-        byte[] dati = contenuto.getBytes(StandardCharsets.UTF_8);
+    private static void rispondi(PrintWriter out, String stato, String testo) {
+        byte[] dati = testo.getBytes(StandardCharsets.UTF_8);
 
         out.println(VERSIONE + " " + stato);
-        out.println("Content-Type: " + tipoMime);
+        out.println("Content-Type: text/plain; charset=utf-8");
         out.println("Content-Length: " + dati.length);
         out.println();
-        out.print(contenuto);
+        out.print(testo);
         out.flush();
 
-        // Registra il codice di stato dopo le righe della richiesta.
-        System.out.println(stato.split("\\s+", 2)[0]);
+        System.out.println(stato.split(" ")[0]);
     }
 }
