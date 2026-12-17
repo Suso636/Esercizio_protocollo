@@ -1,18 +1,24 @@
 package it.esercizio;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 
 public class RichiestaHttp {
 
-    // Ogni errore conosce il proprio stato HTTP e il messaggio da inviare.
     public enum Errore {
         INTESTAZIONE("400 Bad Request", "Intestazione non valida."),
         FORMATO("400 Bad Request", "Richiesta non valida."),
         VERSIONE("505 HTTP Version Not Supported", "Versione non supportata."),
         METODO("501 Not Implemented", "Comando non supportato."),
-        RISORSA("400 Bad Request", "Nome non valido.");
+        RISORSA("400 Bad Request", "Nome non valido."),
+        TIPO_NON_SUPPORTATO("415 Unsupported Media Type", "Formato non supportato.");
 
         private final String stato;
         private final String messaggio;
@@ -35,10 +41,14 @@ public class RichiestaHttp {
     private final String risorsa;
     private final String versione;
     private final String accept;
+    private final String contentType;
+    private final Instant ifModifiedSince;
+    private final byte[] corpo;
     private final boolean formatoValido;
     private final boolean intestazioneErrata;
 
-    private RichiestaHttp(String primaRiga, String accept, boolean intestazioneErrata) {
+    private RichiestaHttp(String primaRiga, String accept, String contentType,
+                          Instant ifModifiedSince, byte[] corpo, boolean intestazioneErrata) {
         String[] parti = primaRiga.trim().split("\\s+");
 
         this.formatoValido = parti.length == 3 && parti[1].startsWith("/");
@@ -46,22 +56,38 @@ public class RichiestaHttp {
         this.risorsa = formatoValido ? parti[1] : "";
         this.versione = parti.length == 3 ? parti[2] : "";
         this.accept = accept;
+        this.contentType = contentType;
+        this.ifModifiedSince = ifModifiedSince;
+        this.corpo = corpo;
         this.intestazioneErrata = intestazioneErrata;
     }
 
-    // Legge la richiesta dal client. Restituisce null se la connessione si chiude prima.
-    public static RichiestaHttp leggi(BufferedReader in) throws IOException {
-        String primaRiga = in.readLine();
+    // Legge riga per riga dallo stream evitando di consumare i byte del body.
+    private static String leggiRiga(InputStream in) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != -1) {
+            if (b == '\n') break;
+            if (b != '\r') buffer.write(b);
+        }
+        if (b == -1 && buffer.size() == 0) return null;
+        return buffer.toString(StandardCharsets.UTF_8);
+    }
+
+    public static RichiestaHttp leggi(InputStream in) throws IOException {
+        String primaRiga = leggiRiga(in);
         if (primaRiga == null) return null;
 
         System.out.println(primaRiga);
 
         String accept = null;
+        String contentType = null;
+        Instant ifModifiedSince = null;
+        int contentLength = 0;
         boolean intestazioneErrata = false;
         String riga;
 
-        // Legge le intestazioni fino alla riga vuota.
-        while ((riga = in.readLine()) != null && !riga.isEmpty()) {
+        while ((riga = leggiRiga(in)) != null && !riga.isEmpty()) {
             System.out.println(riga);
 
             int duePunti = riga.indexOf(':');
@@ -75,29 +101,46 @@ public class RichiestaHttp {
 
             if (nome.equalsIgnoreCase("Accept")) {
                 accept = valore;
-            } else if (nome.equalsIgnoreCase("User-Agent")) {
-                System.out.println("User-Agent: " + valore);
+            } else if (nome.equalsIgnoreCase("Content-Type")) {
+                contentType = valore;
+            } else if (nome.equalsIgnoreCase("Content-Length")) {
+                try {
+                    contentLength = Integer.parseInt(valore);
+                } catch (NumberFormatException e) {
+                    intestazioneErrata = true;
+                }
+            } else if (nome.equalsIgnoreCase("If-Modified-Since")) {
+                try {
+                    ifModifiedSince = ZonedDateTime.parse(valore, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+                } catch (DateTimeParseException e) {
+                    // Se la data non è nel formato corretto, il server ignora l'intestazione.
+                    ifModifiedSince = null;
+                }
             }
         }
 
-        // Se la connessione termina prima della riga vuota, non c'è risposta.
         if (riga == null) return null;
 
-        return new RichiestaHttp(primaRiga, accept, intestazioneErrata);
+        byte[] corpo = new byte[0];
+        if (contentLength > 0) {
+            corpo = in.readNBytes(contentLength);
+        }
+
+        return new RichiestaHttp(primaRiga, accept, contentType, ifModifiedSince, corpo, intestazioneErrata);
     }
 
-    // Restituisce il primo errore trovato, oppure null se la richiesta è valida.
     public Errore getErrore() {
         if (intestazioneErrata) return Errore.INTESTAZIONE;
         if (!formatoValido) return Errore.FORMATO;
         if (!versione.equals("HTTP/1.0") && !versione.equals("HTTP/1.1")) return Errore.VERSIONE;
-        if (!metodo.equals("GET")) return Errore.METODO;
+        if (!metodo.equals("GET") && !metodo.equals("HEAD") && !metodo.equals("PUT")) return Errore.METODO;
         if (!risorsaValida()) return Errore.RISORSA;
+        if (metodo.equals("PUT") && contentType != null && Documento.Formato.daMime(contentType) == null) {
+            return Errore.TIPO_NON_SUPPORTATO;
+        }
         return null;
     }
 
-    // Una risorsa è valida se ogni segmento dopo il primo è non vuoto
-    // e non contiene "." né "\". Il -1 conserva anche i segmenti vuoti finali.
     private boolean risorsaValida() {
         String[] segmenti = risorsa.split("/", -1);
 
@@ -114,12 +157,31 @@ public class RichiestaHttp {
         return Documento.cerca(cartella, risorsa, accept);
     }
 
-    // Senza Accept oppure con */* il client accetta qualsiasi formato.
     public boolean accettaQualunque() {
         return accept == null || accept.contains("*/*");
     }
 
+    public String getMetodo() {
+        return metodo;
+    }
+
+    public boolean isHead() {
+        return metodo.equals("HEAD");
+    }
+
     public String getRisorsa() {
         return risorsa;
+    }
+
+    public String getContentType() {
+        return contentType;
+    }
+
+    public Instant getIfModifiedSince() {
+        return ifModifiedSince;
+    }
+
+    public byte[] getCorpo() {
+        return corpo;
     }
 }

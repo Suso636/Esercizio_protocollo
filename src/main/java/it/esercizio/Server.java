@@ -13,7 +13,7 @@ public class Server {
 
             while (true) {
                 try (Socket socket = server.accept()) {
-                    new GestoreConnessione(socket).gestisci();
+                    GestoreConnessione.gestisci(socket);
                 } catch (IOException e) {
                     System.err.println("Errore nella connessione: " + e.getMessage());
                 }

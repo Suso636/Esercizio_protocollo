@@ -4,6 +4,9 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -23,16 +26,19 @@ public class Documento {
             this.mime = mime;
         }
 
-        // Restituisce il formato corrispondente al MIME, oppure null.
         public static Formato daMime(String mime) {
+            if (mime == null) return null;
+            String pulito = mime.split(";")[0].trim();
             for (Formato formato : values()) {
-                if (formato.mime.equalsIgnoreCase(mime)) {
+                if (formato.mime.equalsIgnoreCase(pulito)) {
                     return formato;
                 }
             }
             return null;
         }
     }
+
+    private static final DateTimeFormatter FORMATO_DATA = DateTimeFormatter.RFC_1123_DATE_TIME;
 
     private final File file;
     private final Formato formato;
@@ -42,10 +48,8 @@ public class Documento {
         this.formato = formato;
     }
 
-    // Cerca il file nei formati indicati da Accept, nell'ordine in cui compaiono.
     public static Documento cerca(File cartella, String risorsa, String accept) {
         for (Formato formato : formatiAccettati(accept)) {
-            // /avvisi/gita → avvisi/gita.txt
             File file = new File(cartella, risorsa.substring(1) + "." + formato.estensione);
             if (file.isFile()) {
                 return new Documento(file, formato);
@@ -58,6 +62,15 @@ public class Documento {
         return cerca(cartella, risorsa, "*/*") != null;
     }
 
+    // Restituisce il File di destinazione per il comando PUT.
+    public static File destinazione(File cartella, String risorsa, String contentType) {
+        Formato formato = Formato.daMime(contentType);
+        if (formato == null) {
+            formato = Formato.TXT; // Formato predefinito se non specificato
+        }
+        return new File(cartella, risorsa.substring(1) + "." + formato.estensione);
+    }
+
     private static List<Formato> formatiAccettati(String accept) {
         List<Formato> formati = new ArrayList<>();
 
@@ -67,8 +80,7 @@ public class Documento {
         }
 
         for (String richiesto : accept.split(",")) {
-            // Elimina eventuali parametri, per esempio "; q=0.9".
-            Formato formato = Formato.daMime(richiesto.split(";")[0].trim());
+            Formato formato = Formato.daMime(richiesto);
             if (formato != null) {
                 formati.add(formato);
             }
@@ -82,5 +94,18 @@ public class Documento {
 
     public String getMime() {
         return formato.mime;
+    }
+
+    // Restituisce la data di ultima modifica nel formato standard HTTP (GMT).
+    public String getUltimaModifica() {
+        return FORMATO_DATA.format(
+                Instant.ofEpochMilli(file.lastModified()).atZone(ZoneOffset.UTC)
+        );
+    }
+
+    // Confronta le date al secondo: true se il file non è stato modificato dopo la data richiesta.
+    public boolean nonModificatoDopo(Instant dataRichiesta) {
+        if (dataRichiesta == null) return false;
+        return (file.lastModified() / 1000) <= dataRichiesta.getEpochSecond();
     }
 }
