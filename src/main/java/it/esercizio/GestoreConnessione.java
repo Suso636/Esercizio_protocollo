@@ -12,6 +12,7 @@ import java.nio.file.Files;
 public class GestoreConnessione {
     private static final Charset UTF8 = StandardCharsets.UTF_8;
     private static final String TESTO = "text/plain; charset=utf-8";
+    private static final String HTML = "text/html; charset=utf-8";
     private static final File CARTELLA = new File("documenti");
 
     public static void gestisci(Socket socket) throws IOException {
@@ -34,12 +35,21 @@ public class GestoreConnessione {
         }
     }
 
-    // GET e HEAD: verifica prima se il file esiste, poi se è stato modificato.
     private static void gestisciLettura(OutputStream out, RichiestaHttp richiesta) throws IOException {
+        String risorsa = richiesta.getRisorsa();
+
+        // 1. Controlliamo prima se la risorsa corrisponde a una cartella esistente
+        File possibileCartella = risorsa.equals("/") ? CARTELLA : new File(CARTELLA, risorsa.substring(1));
+        if (possibileCartella.isDirectory()) {
+            gestisciCartella(out, possibileCartella, richiesta);
+            return;
+        }
+
+        // 2. Altrimenti cerchiamo il documento normale
         Documento documento = richiesta.cercaDocumento(CARTELLA);
 
         if (documento == null) {
-            if (!richiesta.accettaQualunque() && Documento.esiste(CARTELLA, richiesta.getRisorsa())) {
+            if (!richiesta.accettaQualunque() && Documento.esiste(CARTELLA, risorsa)) {
                 invia(out, "406 Not Acceptable", TESTO, bytes("Formato non accettato."), null, richiesta.isHead());
             } else {
                 invia(out, "404 Not Found", TESTO, bytes("File non trovato."), null, richiesta.isHead());
@@ -47,7 +57,6 @@ public class GestoreConnessione {
             return;
         }
 
-        // Controllo If-Modified-Since: se non modificato, risponde 304 senza corpo.
         if (documento.nonModificatoDopo(richiesta.getIfModifiedSince())) {
             inviaNonModificato(out, documento.getUltimaModifica());
             return;
@@ -65,8 +74,27 @@ public class GestoreConnessione {
                 documento.getUltimaModifica(), richiesta.isHead());
     }
 
-    // PUT: crea o sostituisce il file con il body ricevuto.
+    // Gestisce la visualizzazione di una cartella (index.html oppure elenco generato)
+    private static void gestisciCartella(OutputStream out, File cartella, RichiestaHttp richiesta) throws IOException {
+        // Facoltativo: se nella cartella esiste index.html, inviamo quello al posto dell'elenco
+        File index = new File(cartella, "index.html");
+        if (index.isFile()) {
+            byte[] dati = Files.readAllBytes(index.toPath());
+            invia(out, "200 OK", HTML, dati, null, richiesta.isHead());
+            return;
+        }
+
+        // Altrimenti generiamo la pagina HTML con l'elenco dei file e delle sottocartelle
+        String pagina = IndiceCartella.generaHtml(cartella, richiesta.getRisorsa());
+        invia(out, "200 OK", HTML, bytes(pagina), null, richiesta.isHead());
+    }
+
     private static void gestisciPut(OutputStream out, RichiestaHttp richiesta) throws IOException {
+        if (richiesta.getRisorsa().equals("/")) {
+            invia(out, "400 Bad Request", TESTO, bytes("Nome non valido."), null, false);
+            return;
+        }
+
         File file = Documento.destinazione(CARTELLA, richiesta.getRisorsa(), richiesta.getContentType());
         boolean nuovo = !file.exists();
 
@@ -110,7 +138,6 @@ public class GestoreConnessione {
         System.out.println(stato.split(" ")[0]);
     }
 
-    // Risposta 304 Not Modified: nessun corpo e nessun Content-Type/Content-Length.
     private static void inviaNonModificato(OutputStream out, String lastModified) throws IOException {
         String intestazioni = "HTTP/1.0 304 Not Modified\r\n"
                 + "Last-Modified: " + lastModified + "\r\n"

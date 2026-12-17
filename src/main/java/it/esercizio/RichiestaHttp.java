@@ -62,7 +62,6 @@ public class RichiestaHttp {
         this.intestazioneErrata = intestazioneErrata;
     }
 
-    // Legge riga per riga dallo stream evitando di consumare i byte del body.
     private static String leggiRiga(InputStream in) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         int b;
@@ -113,7 +112,6 @@ public class RichiestaHttp {
                 try {
                     ifModifiedSince = ZonedDateTime.parse(valore, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
                 } catch (DateTimeParseException e) {
-                    // Se la data non è nel formato corretto, il server ignora l'intestazione.
                     ifModifiedSince = null;
                 }
             }
@@ -142,8 +140,12 @@ public class RichiestaHttp {
     }
 
     private boolean risorsaValida() {
-        String[] segmenti = risorsa.split("/", -1);
+        // Caso speciale Tappa 12: la risorsa "/" indica la cartella principale ed è valida!
+        if (risorsa.equals("/")) {
+            return true;
+        }
 
+        String[] segmenti = risorsa.split("/", -1);
         for (int i = 1; i < segmenti.length; i++) {
             String segmento = segmenti[i];
             if (segmento.isEmpty() || segmento.contains(".") || segmento.contains("\\")) {

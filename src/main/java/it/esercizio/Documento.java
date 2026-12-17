@@ -16,7 +16,8 @@ public class Documento {
     public enum Formato {
         TXT("txt", "text/plain"),
         MD("md", "text/markdown"),
-        CSV("csv", "text/csv");
+        CSV("csv", "text/csv"),
+        HTML("html", "text/html"); // Nuovo formato per le pagine web
 
         private final String estensione;
         private final String mime;
@@ -26,11 +27,25 @@ public class Documento {
             this.mime = mime;
         }
 
+        public String getEstensione() {
+            return estensione;
+        }
+
         public static Formato daMime(String mime) {
             if (mime == null) return null;
             String pulito = mime.split(";")[0].trim();
             for (Formato formato : values()) {
                 if (formato.mime.equalsIgnoreCase(pulito)) {
+                    return formato;
+                }
+            }
+            return null;
+        }
+
+        // Trova il formato partendo dall'estensione del file (es. "txt" -> TXT)
+        public static Formato daEstensione(String estensione) {
+            for (Formato formato : values()) {
+                if (formato.estensione.equalsIgnoreCase(estensione)) {
                     return formato;
                 }
             }
@@ -49,6 +64,8 @@ public class Documento {
     }
 
     public static Documento cerca(File cartella, String risorsa, String accept) {
+        if (risorsa.equals("/")) return null; // "/" è la cartella principale, non un file
+
         for (Formato formato : formatiAccettati(accept)) {
             File file = new File(cartella, risorsa.substring(1) + "." + formato.estensione);
             if (file.isFile()) {
@@ -62,11 +79,10 @@ public class Documento {
         return cerca(cartella, risorsa, "*/*") != null;
     }
 
-    // Restituisce il File di destinazione per il comando PUT.
     public static File destinazione(File cartella, String risorsa, String contentType) {
         Formato formato = Formato.daMime(contentType);
         if (formato == null) {
-            formato = Formato.TXT; // Formato predefinito se non specificato
+            formato = Formato.TXT;
         }
         return new File(cartella, risorsa.substring(1) + "." + formato.estensione);
     }
@@ -96,14 +112,12 @@ public class Documento {
         return formato.mime;
     }
 
-    // Restituisce la data di ultima modifica nel formato standard HTTP (GMT).
     public String getUltimaModifica() {
         return FORMATO_DATA.format(
                 Instant.ofEpochMilli(file.lastModified()).atZone(ZoneOffset.UTC)
         );
     }
 
-    // Confronta le date al secondo: true se il file non è stato modificato dopo la data richiesta.
     public boolean nonModificatoDopo(Instant dataRichiesta) {
         if (dataRichiesta == null) return false;
         return (file.lastModified() / 1000) <= dataRichiesta.getEpochSecond();
