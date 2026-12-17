@@ -1,73 +1,104 @@
 package it.esercizio;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
-import java.io.PrintWriter;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.Socket;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 public class GestoreConnessione {
-    private static final File CARTELLA = new File("documenti");
+    private static final Charset UTF8 = StandardCharsets.UTF_8;
     private static final String TESTO = "text/plain; charset=utf-8";
+    private static final File CARTELLA = new File("documenti");
 
-    private final Socket socket;
-
-    public GestoreConnessione(Socket socket) {
-        this.socket = socket;
-    }
-
-    public void gestisci() throws IOException {
-        BufferedReader in = new BufferedReader(
-                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        PrintWriter out = new PrintWriter(
-                new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+    public static void gestisci(Socket socket) throws IOException {
+        InputStream in = socket.getInputStream();
+        OutputStream out = socket.getOutputStream();
 
         RichiestaHttp richiesta = RichiestaHttp.leggi(in);
         if (richiesta == null) return;
 
         RichiestaHttp.Errore errore = richiesta.getErrore();
         if (errore != null) {
-            rispondi(out, errore.getStato(), TESTO, errore.getMessaggio());
+            invia(out, errore.getStato(), TESTO, bytes(errore.getMessaggio()), richiesta.isHead());
             return;
         }
 
+        if (richiesta.getMetodo().equals("PUT")) {
+            gestisciPut(out, richiesta);
+        } else {
+            gestisciLettura(out, richiesta);
+        }
+    }
+
+    // GET e HEAD: stessa logica, ma HEAD non invia il body.
+    private static void gestisciLettura(OutputStream out, RichiestaHttp richiesta) throws IOException {
         Documento documento = richiesta.cercaDocumento(CARTELLA);
 
         if (documento == null) {
             if (!richiesta.accettaQualunque() && Documento.esiste(CARTELLA, richiesta.getRisorsa())) {
-                rispondi(out, "406 Not Acceptable", TESTO, "Formato non accettato.");
+                invia(out, "406 Not Acceptable", TESTO, bytes("Formato non accettato."), richiesta.isHead());
             } else {
-                rispondi(out, "404 Not Found", TESTO, "File non trovato.");
+                invia(out, "404 Not Found", TESTO, bytes("File non trovato."), richiesta.isHead());
             }
             return;
         }
 
+        byte[] dati;
         try {
-            rispondi(out, "200 OK", documento.getMime() + "; charset=utf-8", documento.leggi());
+            dati = documento.leggi().getBytes(UTF8);
         } catch (IOException e) {
-            rispondi(out, "500 Internal Server Error", TESTO, "Errore di lettura.");
+            invia(out, "500 Internal Server Error", TESTO, bytes("Errore di lettura."), richiesta.isHead());
+            return;
+        }
+
+        invia(out, "200 OK", documento.getMime() + "; charset=utf-8", dati, richiesta.isHead());
+    }
+
+    // PUT: crea o sostituisce il file con il body ricevuto.
+    private static void gestisciPut(OutputStream out, RichiestaHttp richiesta) throws IOException {
+        File file = Documento.destinazione(CARTELLA, richiesta.getRisorsa(), richiesta.getContentType());
+        boolean nuovo = !file.exists();
+
+        try {
+            File cartellaFile = file.getParentFile();
+            if (cartellaFile != null && !cartellaFile.exists()) {
+                cartellaFile.mkdirs();
+            }
+            Files.write(file.toPath(), richiesta.getCorpo());
+        } catch (IOException e) {
+            invia(out, "500 Internal Server Error", TESTO, bytes("Errore di scrittura."), false);
+            return;
+        }
+
+        if (nuovo) {
+            invia(out, "201 Created", TESTO, bytes("Creato."), false);
+        } else {
+            invia(out, "200 OK", TESTO, bytes("Sostituito."), false);
         }
     }
 
-    private void rispondi(PrintWriter out, String stato, String tipo, String corpo) {
-        int lunghezza = corpo.getBytes(StandardCharsets.UTF_8).length;
+    private static void invia(OutputStream out, String stato, String tipo,
+                              byte[] corpo, boolean senzaCorpo) throws IOException {
+        String intestazioni = "HTTP/1.0 " + stato + "\r\n"
+                + "Content-Type: " + tipo + "\r\n"
+                + "Content-Length: " + corpo.length + "\r\n"
+                + "Connection: close\r\n"
+                + "\r\n";
 
-        riga(out, "HTTP/1.0 " + stato);
-        riga(out, "Content-Type: " + tipo);
-        riga(out, "Content-Length: " + lunghezza);
-        riga(out, "Connection: close");
-        riga(out, "");
-        out.print(corpo);
+        out.write(intestazioni.getBytes(UTF8));
+        if (!senzaCorpo) {
+            out.write(corpo);
+        }
         out.flush();
 
         System.out.println(stato.split(" ")[0]);
     }
 
-    // Invia una riga terminandola con CRLF.
-    private void riga(PrintWriter out, String testo) {
-        out.print(testo + "\r\n");
+    private static byte[] bytes(String testo) {
+        return testo.getBytes(UTF8);
     }
 }
